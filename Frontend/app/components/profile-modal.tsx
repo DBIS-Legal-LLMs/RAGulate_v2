@@ -11,7 +11,7 @@ import { X, Camera, Save, User, Eye, EyeOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_API_BACKEND || "http://134.60.71.197:8000";
+const BACKEND_URL = process.env.NEXT_PUBLIC_API_BACKEND || "http://localhost:8000";
 
 interface ProfileModalProps {
   username: string;
