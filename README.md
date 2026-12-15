@@ -211,7 +211,7 @@ A merge into `dev` publishes the images `ragulate-backend`, `ragulate-rag` and `
 
 Implemented in: `.github/workflows/ci.yml`, `promote.yml`, `pr-title.yml`, `.github/scripts/next-version.sh`; the label is passed to the Dockerfiles as the build argument `APP_VERSION`. The images are built from `Backend/Dockerfile`, `Backend/ragulate-rag/Dockerfile` and `Frontend/Dockerfile`; the frontend image bakes in `NEXT_PUBLIC_AUTH_SERVICE_URL` and `NEXT_PUBLIC_API_BACKEND` at build time (build arguments).
 
-There are no automated tests yet, so a pull request is checked by building the images. Running RAGulate on the server is not set up yet; when it is, it will be a prod stack only.
+There are no automated tests yet, so a pull request is checked by building the images. RAGulate runs on the project server as a prod-only stack; see [docs/server-install.md](docs/server-install.md).
 
 ## TODOs
 - Add reranking for better retrieval quality (`ragulate-rag` supports it, off by default)
