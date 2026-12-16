@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 from typing import AsyncGenerator, List, Optional
 
@@ -9,6 +10,7 @@ from bson import ObjectId
 from pymongo.asynchronous.database import AsyncDatabase
 
 from ..core import errors
+from ..core.llm_errors import classify_llm_error, new_request_id
 from ..models.auth_models import AuthenticatedUser
 from ..models.chat_models import (
     ChatSessionCreate,
@@ -21,6 +23,8 @@ from ..models.chat_models import (
     ChatTurnPublic,
 )
 from .rag_service import run_rag_query
+
+logger = logging.getLogger(__name__)
 
 SESSIONS_COLLECTION = "chat_sessions"
 MESSAGES_COLLECTION = "chat_messages"
@@ -305,8 +309,20 @@ class ChatService:
                 await chunk_queue.put({"type": "chunk", "content": chunk})
 
         except Exception as exc:
-            # LLM failed - surface a clean error event, do not persist
-            await chunk_queue.put({"type": "error", "content": str(exc)})
+            # LLM failed - surface a clean error event, do not persist. The browser only gets a
+            # safe message, a stable code and the id of the log line with the real exception.
+            code, message = classify_llm_error(exc)
+            request_id = new_request_id()
+            logger.error(
+                "event=chat_llm_failed code=%s requestId=%s chat_id=%s",
+                code, request_id, chat_id, exc_info=exc,
+            )
+            await chunk_queue.put({
+                "type": "error",
+                "content": f"{message} (Reference: {request_id})",
+                "code": code,
+                "request_id": request_id,
+            })
             return
     
         # 4) Persist the complete assistant message
@@ -374,7 +390,7 @@ class ChatService:
                     break
 
                 elif event["type"] == "error":
-                    yield f"data: {json.dumps({'type': 'error', 'content': event['content']})}\n\n"
+                    yield f"data: {json.dumps({'type': 'error', 'content': event['content'], 'code': event['code'], 'request_id': event['request_id']})}\n\n"
                     break
         
         except asyncio.CancelledError:
