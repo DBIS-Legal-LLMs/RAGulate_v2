@@ -10,6 +10,8 @@ from .api.routes.folders_routes import router as folder_router
 
 from contextlib import asynccontextmanager
 
+from pymongo.errors import OperationFailure
+
 from .db.mongo import get_database
 
 from .config import get_settings
@@ -66,9 +68,15 @@ async def lifespan(app: FastAPI):
     )
 
     # ---------- CHAT MESSAGES ----------
+    # Messages carry `chat_id`; an earlier version indexed a field `session_id` that no document
+    # has. create_index is idempotent, and the unused index is dropped if it still exists.
     await db["chat_messages"].create_index(
-        [("session_id", 1), ("created_at", 1)]
+        [("chat_id", 1), ("created_at", 1)]
     )
+    try:
+        await db["chat_messages"].drop_index("session_id_1_created_at_1")
+    except OperationFailure:
+        pass  # already gone (new database, or dropped before)
 
     yield  # App runs from here
 

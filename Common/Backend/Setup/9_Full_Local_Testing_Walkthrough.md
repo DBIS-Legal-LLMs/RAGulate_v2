@@ -189,7 +189,7 @@ use <your MONGO_DB_NAME from Backend/.env>
 show collections                          // folders, chat_sessions, chat_messages
 db.chat_sessions.find().sort({updated_at: -1}).limit(5).pretty()
 db.folders.find().pretty()
-db.chat_messages.find({session_id: "<id from above>"}).sort({created_at: 1}).pretty()
+db.chat_messages.find({chat_id: "<id from above>"}).sort({created_at: 1}).pretty()
 ```
 
 ### MongoDB — auth-service's users
