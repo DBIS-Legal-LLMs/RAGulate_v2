@@ -1,0 +1,215 @@
+# RAGulate on the server: a PROD-ONLY stack (there is no dev stack; testing happens locally).
+#
+# Run it with init-stack.sh / update-stack.sh from GRIPL-v2's deploy/scripts, exactly like GRIPL (see
+# docs/server-operations.md in this repo). Everything environment-specific comes from the .env next
+# to it (RAGULATE_HOST, IMAGE_TAG, secrets).
+#
+# Images are NOT built here: CI builds them and pushes them to GHCR as :X.Y.Z, the promote workflow
+# points :prod at one of them, and the nightly updater on the server pulls :prod.
+#
+# The server is reachable from the internet. What is routed publicly, on https://${RAGULATE_HOST},
+# limited to ALLOWED_CIDRS:
+#   /                                 the frontend (Next.js)
+#   /api/chat /api/folders /api/models /api/health
+#                                     the backend. The browser calls it directly; these are the only
+#                                     backend paths, so its API docs (/docs, /openapi.json) stay private
+#   /auth/register*                   auth-service (needs AUTH_EXPOSE=true in prod/auth/.env, see docs)
+# Never routed: ragulate-rag (no login, spends the project's LLM budget), MongoDB, Neo4j.
+# Login is done by the frontend's own server (/api/session/*) inside the network and is rate limited
+# per client IP.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  ragulate-frontend:
+    image: ${IMAGE_REGISTRY:-ghcr.io/dbis-legal-llms}/ragulate-frontend:${IMAGE_TAG:?set IMAGE_TAG in .env}
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      ragulate-backend:
+        condition: service_healthy
+    mem_limit: ${MEM_FRONTEND:-320m}
+    environment:
+      # read when the frontend's server RUNS (login, token refresh, logout); the NEXT_PUBLIC_* values
+      # the browser uses are compiled into the image at build time (see the CI workflow)
+      - AUTH_SERVICE_URL=${AUTH_SERVICE_URL:-http://auth-service:8000}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dbis-${ENVIRONMENT:?set ENVIRONMENT in .env}
+      - traefik.http.services.ragulate-${ENVIRONMENT}.loadbalancer.server.port=3000
+      # Who may reach RAGulate at all (comma-separated CIDRs). Used by every router of this stack.
+      - traefik.http.middlewares.ragulate-${ENVIRONMENT}-allow.ipallowlist.sourcerange=${ALLOWED_CIDRS:?set ALLOWED_CIDRS in .env}
+
+      # the site itself
+      - traefik.http.routers.ragulate-${ENVIRONMENT}.rule=Host(`${RAGULATE_HOST:?set RAGULATE_HOST in .env}`)
+      - traefik.http.routers.ragulate-${ENVIRONMENT}.entrypoints=websecure
+      - traefik.http.routers.ragulate-${ENVIRONMENT}.tls=true
+      - traefik.http.routers.ragulate-${ENVIRONMENT}.service=ragulate-${ENVIRONMENT}
+      - traefik.http.routers.ragulate-${ENVIRONMENT}.middlewares=ragulate-${ENVIRONMENT}-allow,secure-headers@file
+
+      # login (the frontend's server calls auth-service): slowed down per client IP
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-login.rule=Host(`${RAGULATE_HOST}`) && Path(`/api/session/login`)
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-login.priority=100
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-login.entrypoints=websecure
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-login.tls=true
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-login.service=ragulate-${ENVIRONMENT}
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-login.middlewares=ragulate-${ENVIRONMENT}-allow,login-ratelimit@file,secure-headers@file
+
+      # Registration: the browser calls auth-service directly (NEXT_PUBLIC_AUTH_SERVICE_URL is this site).
+      # The service is the one auth-service itself declares (auth-<env>), which exists only while
+      # AUTH_EXPOSE=true in the auth stack's .env.
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-register.rule=Host(`${RAGULATE_HOST}`) && PathPrefix(`/auth/register`)
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-register.priority=100
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-register.entrypoints=websecure
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-register.tls=true
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-register.service=auth-${ENVIRONMENT}@docker
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-register.middlewares=ragulate-${ENVIRONMENT}-allow,register-ratelimit@file,secure-headers@file
+    networks:
+      - default
+      - env
+
+  ragulate-backend:
+    image: ${IMAGE_REGISTRY:-ghcr.io/dbis-legal-llms}/ragulate-backend:${IMAGE_TAG}
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      ragulate-mongo:
+        condition: service_healthy
+    mem_limit: ${MEM_BACKEND:-640m}
+    environment:
+      - APP_ENV=docker
+      - MONGO_URL=mongodb://${MONGO_ROOT_USER:-ragulate}:${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in .env}@ragulate-mongo:27017/?authSource=admin
+      - MONGO_DB_NAME=${MONGO_DB_NAME:-ragulate_db}
+      # auth-service of the same environment, reached over the shared env network
+      - AUTH_SERVICE_URL=http://auth-service:8000
+      # the browser calls this API on the same site as the frontend; list exactly that origin
+      - CORS_ALLOWED_ORIGINS=${PUBLIC_SCHEME:-https}://${RAGULATE_HOST}
+      - RAGULATE_RAG_URL=http://ragulate-rag:8081
+      - RAGULATE_RAG_TIMEOUT=${RAGULATE_RAG_TIMEOUT:-180}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
+      - OPENROUTER_BASE_URL=${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:?set OPENROUTER_MODEL in .env}
+      - OPENROUTER_EMBEDDINGS_MODEL=${OPENROUTER_EMBEDDINGS_MODEL:?set OPENROUTER_EMBEDDINGS_MODEL in .env}
+      # the daily file of warnings and errors, see docs/server-operations.md ("Error logs"). The
+      # backend does not write such a file yet (issue #167); the variable and
+      # the mount are ready for it.
+      - LOG_DIR=/app/logs
+    volumes:
+      # ./logs next to compose.yaml, not a named volume: readable on the host without docker, and not
+      # part of any backup. init-stack.sh / update-stack.sh create it; the container runs as root.
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dbis-${ENVIRONMENT}
+      - traefik.http.services.ragulate-${ENVIRONMENT}-backend.loadbalancer.server.port=8000
+      # only the paths the frontend uses; everything else of the backend (API docs, ...) stays private
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-backend.rule=Host(`${RAGULATE_HOST}`) && (PathPrefix(`/api/chat`) || PathPrefix(`/api/folders`) || PathPrefix(`/api/models`) || Path(`/api/health`))
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-backend.priority=50
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-backend.entrypoints=websecure
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-backend.tls=true
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-backend.service=ragulate-${ENVIRONMENT}-backend
+      - traefik.http.routers.ragulate-${ENVIRONMENT}-backend.middlewares=ragulate-${ENVIRONMENT}-allow@docker,secure-headers@file
+    networks:
+      - default
+      - env
+
+  ragulate-rag:
+    image: ${IMAGE_REGISTRY:-ghcr.io/dbis-legal-llms}/ragulate-rag:${IMAGE_TAG}
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      ragulate-neo4j:
+        condition: service_healthy
+    mem_limit: ${MEM_RAG:-1536m}
+    env_file:
+      - rag.env
+    environment:
+      # always the compose service name, whatever rag.env says
+      - NEO4J_URI=neo4j://ragulate-neo4j:7687
+      - NEO4J_USERNAME=neo4j
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}
+    volumes:
+      - rag-working-dir:/app/rag_working_dir
+      - huggingface-cache:/root/.cache/huggingface
+      # the source documents of the corpus (the PDF viewer reads them). They are part of the git
+      # checkout that update-stack.sh keeps current, so nothing is copied by hand.
+      - ./repo/Backend/ragulate-rag/data:/app/data:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8081/api/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    networks:
+      - default
+
+  ragulate-neo4j:
+    image: neo4j:5.26.30-community   # pinned (the same as GRIPL's): upgrade deliberately
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: ${MEM_NEO4J:-1g}
+    environment:
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}
+      - NEO4J_server_memory_heap_initial__size=${NEO4J_HEAP:-384m}
+      - NEO4J_server_memory_heap_max__size=${NEO4J_HEAP:-384m}
+      - NEO4J_server_memory_pagecache_size=${NEO4J_PAGECACHE:-256m}
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 15s
+    networks:
+      - default
+
+  # Only reachable from ragulate-backend (private network, no published port).
+  ragulate-mongo:
+    image: mongo:7.0.25   # pinned (the same as auth-service's): upgrade deliberately
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: ${MEM_MONGO:-512m}
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_ROOT_USER:-ragulate}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in .env}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"db.adminCommand('ping').ok\" | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - default
+
+volumes:
+  mongo-data:
+  neo4j-data:
+  rag-working-dir:
+  huggingface-cache:
+
+networks:
+  # private to this stack: databases and the RAG service live here only
+  default:
+  # shared with the other stacks of prod (auth-service) and Traefik; created by GRIPL-v2's deploy/traefik
+  env:
+    external: true
+    name: dbis-${ENVIRONMENT}

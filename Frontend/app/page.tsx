@@ -50,7 +50,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
  * Backend API endpoint configuration
  * @constant {string}
  */
-const BACKEND_URL = process.env.NEXT_PUBLIC_API_BACKEND || "http://134.60.71.197:8000";
+const BACKEND_URL = process.env.NEXT_PUBLIC_API_BACKEND || "http://localhost:8000";
 
 /**
  * Represents a single chat message in the conversation

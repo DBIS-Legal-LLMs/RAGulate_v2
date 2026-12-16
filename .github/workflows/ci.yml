@@ -114,8 +114,14 @@ jobs:
           push: ${{ env.PUBLISH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # The frontend compiles the addresses the BROWSER calls into the JavaScript. On the server both are
+          # the public site itself (the repository variable RAGULATE_PUBLIC_URL, e.g.
+          # https://ragulate.<base>, without a trailing slash); unset, the image keeps the
+          # localhost defaults of the Dockerfile.
           build-args: |
             APP_VERSION=${{ needs.version.outputs.label }}
+            ${{ matrix.image == 'ragulate-frontend' && vars.RAGULATE_PUBLIC_URL != '' && format('NEXT_PUBLIC_AUTH_SERVICE_URL={0}', vars.RAGULATE_PUBLIC_URL) || '' }}
+            ${{ matrix.image == 'ragulate-frontend' && vars.RAGULATE_PUBLIC_URL != '' && format('NEXT_PUBLIC_API_BACKEND={0}', vars.RAGULATE_PUBLIC_URL) || '' }}
           provenance: false
           sbom: false
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache

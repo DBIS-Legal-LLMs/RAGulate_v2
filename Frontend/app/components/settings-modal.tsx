@@ -17,7 +17,7 @@ import { Separator } from "@/components/ui/separator";
 import { X, Settings } from "lucide-react";
 
 const API_BACKEND =
-  process.env.NEXT_PUBLIC_API_BACKEND || "http://134.60.71.197:8000";
+  process.env.NEXT_PUBLIC_API_BACKEND || "http://localhost:8000";
 
 const QUERY_MODES = ["local", "global", "hybrid", "naive", "mix"] as const;
 type QueryMode = (typeof QUERY_MODES)[number];
