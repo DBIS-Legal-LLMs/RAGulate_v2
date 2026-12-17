@@ -7,12 +7,12 @@ What the person who runs RAGulate needs to own: **access and secrets**. How to d
 | What | Why you need it | Check |
 |---|---|---|
 | GitHub organisation `DBIS-Legal-LLMs`, admin on `RAGulate_v2` (and `auth-service`, `GRIPL-v2`) | merge pull requests, run workflows, create releases, set the repository variable | open *Settings* of the repository |
-| Package access to `ragulate-backend`, `ragulate-rag`, `ragulate-frontend` on ghcr.io | CI publishes them, the server pulls them | GitHub -> organisation -> *Packages* |
+| Write access to the packages `ragulate-backend`, `ragulate-rag`, `ragulate-frontend` on ghcr.io | CI publishes them (the server pulls them anonymously: they are public) | GitHub -> organisation -> *Packages* |
 | SSH account on the server in the groups `docker` and `project-gripl` | everything in [server-operations.md](server-operations.md) | `ssh <user>@<server>`, then `id` |
 | VPN or university network | the server accepts only these (`ALLOWED_CIDRS`) | open the site |
 | An account at OpenRouter that owns the RAGulate key | see below | OpenRouter dashboard |
 
-Remove the access of people who leave: server user, GitHub organisation, the token that is logged in to ghcr.io on the server.
+Remove the access of people who leave: server user, GitHub organisation.
 
 ## Secrets and where they live
 
@@ -20,10 +20,9 @@ Remove the access of people who leave: server user, GitHub organisation, the tok
 |---|---|
 | `MONGO_ROOT_PASSWORD`, `NEO4J_PASSWORD`, `OPENROUTER_API_KEY` | `/srv/gripl/prod/ragulate/.env` |
 | `LLM_API_KEY`, `EMBEDDING_API_KEY` | `/srv/gripl/prod/ragulate/rag.env` |
-| The GitHub token used for `docker login ghcr.io` | `~/.docker/config.json` of the account that runs the stacks (the same login as GRIPL; it needs `read:packages` on the `ragulate-*` packages) |
 | The repository variable `RAGULATE_PUBLIC_URL` | GitHub: *Settings -> Secrets and variables -> Actions -> Variables* (not a secret, but the frontend image depends on it) |
 
-Not in Git, not in the images. Keep a copy of both env files where the successor can reach them and nobody else can, and update it when a value changes. The passwords must match the volumes ([troubleshooting.md](troubleshooting.md)).
+Not in Git, not in the images (the images are public because the repositories are public: never put secrets into them; if the packages ever turn private, the server needs a read-only token). Keep a copy of both env files where the successor can reach them and nobody else can, and update it when a value changes. The passwords must match the volumes ([troubleshooting.md](troubleshooting.md)).
 
 ## The OpenRouter key
 

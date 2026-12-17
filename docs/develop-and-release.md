@@ -45,7 +45,7 @@ Implemented in: `.github/workflows/ci.yml` (jobs `version`, `images`, `release`)
    ```
 
 3. The **Promote** workflow runs on the push to `main`: it points `:prod` of all three images at the newest release (same digest, nothing rebuilt) and marks that release as the latest, normal one. If there is a `fix:`/`feat:` commit newer than the newest tag it stops with an error: wait for the release build and re-run it.
-4. Check the tags (needs a Docker login to ghcr.io):
+4. Check the tags (the images are public, no login needed):
 
    ```bash
    for i in backend rag frontend; do docker buildx imagetools inspect ghcr.io/dbis-legal-llms/ragulate-$i:prod | head -3; done

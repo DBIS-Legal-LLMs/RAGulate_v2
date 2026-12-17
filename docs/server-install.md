@@ -11,7 +11,7 @@ GRIPL's `deploy/README.md` and `docs/server-operations.md` explain the shared pa
 | Compose project | `ragulate-prod` (volumes `ragulate-prod_neo4j-data`, `_rag-working-dir`, `_mongo-data`, `_huggingface-cache`) |
 | Address | `https://ragulate.<base>` (today `ragulate.134.60.71.165.nip.io`), one label in front of the base domain, so the existing certificate covers it |
 | Services | `ragulate-frontend`, `ragulate-backend`, `ragulate-rag`, `ragulate-neo4j`, `ragulate-mongo` |
-| Images | `ghcr.io/dbis-legal-llms/ragulate-{backend,rag,frontend}:prod`, private like GRIPL's |
+| Images | `ghcr.io/dbis-legal-llms/ragulate-{backend,rag,frontend}:prod`, public (no registry login on the server) |
 | Branch followed | `main` |
 
 Only the frontend, a few backend paths (`/api/chat`, `/api/folders`, `/api/models`, `/api/health`) and the registration call of auth-service
@@ -80,8 +80,10 @@ goes to prod is built. Without it the image keeps the `localhost` defaults and t
    for i in backend rag frontend; do docker buildx imagetools inspect ghcr.io/dbis-legal-llms/ragulate-$i:prod | head -3; done
    ```
 
-   (needs a Docker login to ghcr.io; or look at the package versions on GitHub). To put another version on prod, or to roll back, run *Promote*
+   (no login is needed; or look at the package versions on GitHub). To put another version on prod, or to roll back, run *Promote*
    by hand from `main` and enter the version.
+
+**The images are public** because the repositories are public, so the server pulls them without a registry login. Do not put secrets into images. If the packages ever turn private, the server needs a read-only token (`docker login ghcr.io` with `read:packages`).
 
 ## Install
 
@@ -101,12 +103,9 @@ above), because the stack follows `main`.
    ```
 
 3. **Fill in** `/srv/gripl/prod/ragulate/.env` and `rag.env` (hosts, `ALLOWED_CIDRS`, the secrets above).
-4. **GHCR login.** The images are private. The account that runs the stacks is already logged in to ghcr.io for GRIPL
-   (`~/.docker/config.json`); RAGulate uses the same login, if that token can read the new packages `ragulate-*` (a token with
-   `read:packages` can read all private packages of the organisation its owner has access to). Check with step 5: a `denied` on pull means it cannot.
-5. **Restore the knowledge graph before the first start**, see [corpus-restore.md](corpus-restore.md). Starting with empty volumes works but
+4. **Restore the knowledge graph before the first start**, see [corpus-restore.md](corpus-restore.md). Starting with empty volumes works but
    the corpus is then empty and re-ingesting it costs OpenRouter credit.
-6. **Start:**
+5. **Start:**
 
    ```bash
    cd /srv/gripl/prod/ragulate
@@ -114,7 +113,7 @@ above), because the stack follows `main`.
    docker compose ps
    ```
 
-7. **Check:** `https://ragulate.<base>` from an allowed network shows the login; `/api/health` returns the version; from outside
+6. **Check:** `https://ragulate.<base>` from an allowed network shows the login; `/api/health` returns the version; from outside
    `ALLOWED_CIDRS` the answer is 403.
 
 Day-to-day commands are the ones of GRIPL (`docker compose ps`, `logs --tail 80 <service>`, `docker stats --no-stream`), always from
